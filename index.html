@@ -143,6 +143,15 @@
   ol.steps{padding-left:20px;font-size:13.5px;color:#334155;margin:0 0 12px}
   ol.steps li{margin-bottom:6px}
 
+  .consent{border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:11px 12px;margin-bottom:11px}
+  .consent label{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin:0}
+  .consent input{width:20px;height:20px;flex:none;margin-top:1px;accent-color:var(--brand)}
+  .consent span{font-size:12.5px;color:#166534;line-height:1.4}
+  .tag.wa-sent{background:#dcfce7;color:#15803d}
+  .tag.wa-queued{background:#e0f2fe;color:#0369a1}
+  .tag.wa-failed{background:#fee2e2;color:#b91c1c}
+  .tag.wa-off{background:#f1f5f9;color:#64748b}
+
   #toast{position:fixed;left:50%;bottom:84px;transform:translate(-50%,20px);background:var(--ink);color:#fff;
     padding:11px 17px;border-radius:10px;font-size:13.5px;font-weight:500;opacity:0;pointer-events:none;
     transition:.22s;z-index:60;max-width:88%;text-align:center}
@@ -250,6 +259,15 @@
         </div>
         <label class="f"><span>Product / service interest</span><select name="interest" id="interestSel"></select></label>
         <label class="f"><span>Notes &mdash; what did they ask for?</span><textarea name="notes" placeholder="Requirement, quantity, timeline, who they met…"></textarea></label>
+
+        <div class="consent" id="consentBox">
+          <label>
+            <input type="checkbox" name="consent" id="consentChk">
+            <span><strong>Visitor agreed to a WhatsApp follow-up.</strong>
+            Ask them plainly &mdash; "may we send you the details on WhatsApp?" &mdash; and tick only
+            if they said yes. Nothing is sent unless this is ticked.</span>
+          </label>
+        </div>
         <div class="grid2">
           <label class="f"><span>Captured by</span><input name="capturedBy" id="capturedBy"></label>
           <label class="f"><span>Follow-up status</span>
@@ -288,9 +306,13 @@
       <button class="chip" data-f="Cold">Cold</button>
       <button class="chip" data-f="unsynced">Unsynced</button>
       <button class="chip" data-f="New">Not contacted</button>
+      <button class="chip" data-f="waqueued">WhatsApp pending</button>
     </div>
 
-    <button class="btn btn-dark btn-full" id="btnSync" style="margin-bottom:14px">&#8645; Sync to Google Sheet</button>
+    <div class="btn-row" style="margin-bottom:14px">
+      <button class="btn btn-dark" id="btnSync">&#8645; Sync to Google Sheet</button>
+      <button class="btn btn-primary" id="btnWaFlush">&#128172; Send pending WhatsApp</button>
+    </div>
     <div id="leadList"></div>
   </section>
 
@@ -313,6 +335,51 @@
         </div>
         <button class="btn btn-dark btn-full" id="btnNewEvent">&#8635; Archive &amp; start new event</button>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>WhatsApp thank-you (QPSIT panel)</h2>
+      <div class="hint" style="margin:-6px 0 12px">
+        Fires the moment a lead is saved &mdash; but only when the consent box was ticked and a
+        mobile number is present. Failures are queued and retried, so a dropped signal at the
+        stall never loses a message.
+      </div>
+      <label class="f"><span>Send endpoint (POST)</span>
+        <input id="waUrl" placeholder="https://wa.qpsit.com/api/…/send"></label>
+      <div class="grid2">
+        <label class="f"><span>API key</span><input id="waKey" placeholder="Paste the key from Configuration → API Keys"></label>
+        <label class="f"><span>How the key is sent</span>
+          <select id="waAuth">
+            <option value="bearer">Authorization: Bearer &lt;key&gt;</option>
+            <option value="x-api-key">x-api-key: &lt;key&gt;</option>
+            <option value="apikey">apikey: &lt;key&gt;</option>
+            <option value="authorization-raw">Authorization: &lt;key&gt;</option>
+            <option value="body">Inside the JSON body only</option>
+          </select>
+        </label>
+      </div>
+      <label class="f"><span>Template name</span><input id="waTemplate" placeholder="e.g. stall_thank_you"></label>
+      <label class="f"><span>Request body &mdash; edit to match your API</span>
+        <textarea id="waBody" style="min-height:132px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px"></textarea></label>
+      <div class="hint" style="margin:-4px 0 12px">
+        Placeholders: <code>{{phone}}</code> (digits only, with 91),
+        <code>{{phone_plus}}</code>, <code>{{name}}</code>, <code>{{first_name}}</code>,
+        <code>{{company}}</code>, <code>{{template}}</code>, <code>{{event}}</code>,
+        <code>{{staff}}</code>, <code>{{api_key}}</code>, <code>{{interest}}</code>.
+      </div>
+      <div class="f" style="margin-bottom:11px">
+        <label class="consent" style="background:#f8fafc;border-color:var(--line);margin:0">
+          <input type="checkbox" id="waAuto">
+          <span style="color:var(--ink)"><strong>Send automatically when a lead is saved.</strong>
+          Leave off to send by hand from the Leads tab.</span>
+        </label>
+      </div>
+      <div class="btn-row">
+        <input id="waTestNo" placeholder="Test number, e.g. 9198…" style="flex:1;min-width:150px">
+        <button class="btn btn-ghost" id="btnWaTest">Send test</button>
+        <button class="btn btn-primary" id="btnWaSave">Save</button>
+      </div>
+      <div class="hint" id="waResult" style="margin:10px 0 0;white-space:pre-wrap"></div>
     </div>
 
     <div class="card">
@@ -341,7 +408,8 @@
         <button class="btn btn-ghost btn-sm" id="btnCopyCode" style="margin-bottom:9px">&#128203; Copy script</button>
         <pre class="code" id="gsCode">const HEADERS = ['Timestamp','Event','Captured By','Name','Designation','Company',
   'Mobile','Alt Phone','Email','Alt Email','Website','Address','City','Pincode',
-  'GSTIN','Interest','Priority','Follow-up Status','Notes','Lead ID'];
+  'GSTIN','Interest','Priority','Follow-up Status','Notes',
+  'WhatsApp Consent','WhatsApp Sent','WhatsApp Sent At','Lead ID'];
 
 // Each exhibition gets its own tab, named after the event.
 function tabNameFor(eventName) {
@@ -390,7 +458,8 @@ function doPost(e) {
         if (seen.indexOf(String(l.id)) !== -1) { skipped++; return; }
         rows.push([l.capturedAt, l.event, l.capturedBy, l.name, l.designation, l.company,
           l.mobile, l.altPhone, l.email, l.altEmail, l.website, l.address, l.city,
-          l.pincode, l.gst, l.interest, l.priority, l.status, l.notes, l.id]);
+          l.pincode, l.gst, l.interest, l.priority, l.status, l.notes,
+          l.consentText, l.waStatus, l.waSentAt, l.id]);
       });
       if (rows.length) {
         const target = sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADERS.length);
@@ -702,6 +771,16 @@ var CardParser = (function () {
 /* ============================================================
    2. Storage
    ============================================================ */
+// Default request body for the QPSIT send endpoint — editable in Settings.
+var DEFAULT_BODY = [
+  '{',
+  '  "phone": "{{phone}}",',
+  '  "template": "{{template}}",',
+  '  "language": "en_US",',
+  '  "params": ["{{first_name}}", "{{event}}"]',
+  '}'
+].join('\n');
+
 var Store = (function () {
   var KEY = 'exhibLeads_v1', SKEY = 'exhibSettings_v1';
   var memLeads = null, memSet = null, usable = true;
@@ -719,7 +798,23 @@ var Store = (function () {
 
   var DEFAULT_SETTINGS = {
     event: '', staff: '', url: '',
-    interests: 'Not specified\nGeneral enquiry\nProduct demo requested\nPricing / quotation\nDistributorship\nPartnership\nJob seeker\nVendor / supplier'
+    waUrl: '', waKey: '', waAuth: 'bearer', waTemplate: '', waBody: DEFAULT_BODY, waAuto: false,
+    interests: [
+      'Not specified',
+      'Ikohe Mobile Sandblaster',
+      'HISPANA Universal System',
+      'Ultramax Mini (ultrasonic)',
+      'DIASYNTHLAB / DIASYNTHXL (diamond verification)',
+      'Plating — pen plating, rhodium, gold baths',
+      'Polishing & finishing consumables',
+      'Hand tools & workshop equipment',
+      'General enquiry',
+      'Pricing / quotation',
+      'Product demo requested',
+      'Distributorship / dealership',
+      'Vendor / supplier',
+      'Job seeker'
+    ].join('\n')
   };
 
   return {
@@ -802,6 +897,9 @@ var Store = (function () {
     $('#setEvent').value = s.event; $('#setStaff').value = s.staff;
     $('#setUrl').value = s.url; $('#setInterests').value = s.interests;
     $('#capturedBy').value = s.staff;
+    $('#waUrl').value = s.waUrl; $('#waKey').value = s.waKey;
+    $('#waAuth').value = s.waAuth; $('#waTemplate').value = s.waTemplate;
+    $('#waBody').value = s.waBody || DEFAULT_BODY; $('#waAuto').checked = !!s.waAuto;
     var sel = $('#interestSel');
     sel.innerHTML = '';
     s.interests.split('\n').map(function (x) { return x.trim(); }).filter(Boolean)
@@ -1104,6 +1202,7 @@ var Store = (function () {
     form.hidden = false;
     form.reset();
     $('#pWarm').checked = true;
+    $('#consentChk').checked = !!parsed.consent;
     $('#capturedBy').value = Store.settings().staff;
 
     var filled = 0;
@@ -1151,6 +1250,7 @@ var Store = (function () {
     e.preventDefault();
     var d = new FormData(form), o = {};
     d.forEach(function (v, k) { o[k] = String(v).trim(); });
+    o.consent = $('#consentChk').checked;
     if (!o.name && !o.company) { toast('Add at least a name or company', true); return; }
 
     var list = Store.leads();
@@ -1159,6 +1259,9 @@ var Store = (function () {
         FIELDS.concat(['priority', 'interest', 'notes', 'capturedBy', 'status']).forEach(function (f) {
           if (o[f] !== undefined) list[i][f] = o[f];
         });
+        list[i].consent = o.consent;
+        if (!o.consent) list[i].waStatus = 'no-consent';
+        else if (list[i].waStatus === 'no-consent' || !list[i].waStatus) list[i].waStatus = 'pending';
         list[i].synced = false;
         break;
       }
@@ -1175,11 +1278,18 @@ var Store = (function () {
     if (lastImage) { try { o.thumb = thumbURL(lastImage); } catch (err) { } }
     if (backThumb) o.thumbBack = backThumb;
 
+    o.waStatus = o.consent ? 'pending' : 'no-consent';
     list.unshift(o);
     if (!Store.saveLeads(list)) toast('Saved, but storage is nearly full — export CSV soon', true);
-    else toast('Lead saved — ready for the next card');
+    else toast(o.consent ? 'Lead saved — sending WhatsApp' : 'Lead saved — ready for the next card');
     updateCounts();
     resetCapture();
+
+    // fire the thank-you straight away; a failure just parks it in the retry queue
+    var s2 = Store.settings();
+    if (o.consent && s2.waAuto && s2.waUrl) sendFor(o, true).then(function (ok) {
+      toast(ok ? 'WhatsApp sent to ' + (o.name || o.mobile) : 'WhatsApp queued — will retry', !ok);
+    });
   };
 
   /* ---------- file inputs ---------- */
@@ -1221,8 +1331,16 @@ var Store = (function () {
   function passFilter(l) {
     if (filter === 'all') return true;
     if (filter === 'unsynced') return !l.synced;
+    if (filter === 'waqueued') return l.consent && l.waStatus !== 'sent';
     if (filter === 'New') return (l.status || 'New') === 'New';
     return l.priority === filter;
+  }
+
+  function waTag(l) {
+    if (!l.consent) return '<span class="tag wa-off" style="align-self:center" title="Consent not given">no consent</span>';
+    var m = { sent: ['wa-sent', 'WA sent'], queued: ['wa-failed', 'WA retry'], sending: ['wa-queued', 'WA sending'], pending: ['wa-queued', 'WA pending'] };
+    var t = m[l.waStatus] || ['wa-queued', 'WA pending'];
+    return '<span class="tag ' + t[0] + '" style="align-self:center" title="' + esc(l.waDetail || '') + '">' + t[1] + '</span>';
   }
 
   function renderLeads() {
@@ -1249,11 +1367,14 @@ var Store = (function () {
           '<div class="cts">' + cts.join('') +
             (l.interest && l.interest !== 'Not specified' ? '<span class="tag int" style="align-self:center">' + esc(l.interest) + '</span>' : '') +
             '<span class="tag ' + (l.synced ? 'sync' : 'pend') + '" style="align-self:center">' + (l.synced ? 'synced' : 'not synced') + '</span>' +
+            waTag(l) +
           '</div>' +
           (l.notes ? '<div class="co" style="margin-top:7px">“' + esc(l.notes) + '”</div>' : '') +
           '<div class="acts">' +
             '<button class="btn btn-ghost btn-sm" data-edit="' + esc(l.id) + '">Edit</button>' +
             '<button class="btn btn-ghost btn-sm" data-status="' + esc(l.id) + '">' + esc(l.status || 'New') + '</button>' +
+            (l.consent && l.waStatus !== 'sent'
+              ? '<button class="btn btn-primary btn-sm" data-wa="' + esc(l.id) + '">Send WhatsApp</button>' : '') +
             '<button class="btn btn-danger btn-sm" data-del="' + esc(l.id) + '">Delete</button>' +
           '</div></div>';
       }).join('');
@@ -1292,6 +1413,11 @@ var Store = (function () {
       for (var j = 0; j < pr.length; j++) pr[j].checked = (pr[j].value === (l.priority || 'Warm'));
       $('#btnRescan').style.display = 'none';
       show('capture');
+    } else if (b.dataset.wa) {
+      var target = list.filter(function (x) { return x.id === b.dataset.wa; })[0];
+      if (!target) return;
+      b.disabled = true; b.textContent = 'Sending…';
+      sendFor(target, false);
     } else if (b.dataset.status) {
       var order = ['New', 'Contacted', 'Quote sent', 'Qualified', 'Not relevant'];
       list.forEach(function (l) {
@@ -1318,7 +1444,9 @@ var Store = (function () {
     ['mobile', 'Mobile'], ['altPhone', 'Alt Phone'], ['email', 'Email'], ['altEmail', 'Alt Email'],
     ['website', 'Website'], ['address', 'Address'], ['city', 'City'], ['pincode', 'Pincode'],
     ['gst', 'GSTIN'], ['interest', 'Interest'], ['priority', 'Priority'],
-    ['status', 'Follow-up Status'], ['notes', 'Notes'], ['id', 'Lead ID']
+    ['status', 'Follow-up Status'], ['notes', 'Notes'],
+    ['consentText', 'WhatsApp Consent'], ['waStatus', 'WhatsApp Sent'], ['waSentAt', 'WhatsApp Sent At'],
+    ['id', 'Lead ID']
   ];
   function download(name, mime, text) {
     var b = new Blob([text], { type: mime });
@@ -1327,6 +1455,16 @@ var Store = (function () {
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
   }
+  // consent is stored as a boolean but has to read plainly in the Sheet
+  function forExport(l) {
+    var o = {};
+    for (var k in l) o[k] = l[k];
+    o.consentText = l.consent ? 'Yes' : 'No';
+    o.waStatus = l.consent ? (l.waStatus === 'sent' ? 'Sent' : 'Not sent') : 'N/A';
+    o.waSentAt = l.waSentAt || '';
+    return o;
+  }
+
   function buildCSV(list) {
     var q = function (v) {
       v = String(v == null ? '' : v);
@@ -1335,7 +1473,8 @@ var Store = (function () {
       return '"' + v.replace(/"/g, '""') + '"';
     };
     var rows = [COLS.map(function (c) { return q(c[1]); }).join(',')];
-    list.slice().reverse().forEach(function (l) {
+    list.slice().reverse().forEach(function (raw) {
+      var l = forExport(raw);
       rows.push(COLS.map(function (c) { return q(l[c[0]]); }).join(','));
     });
     return '﻿' + rows.join('\r\n');
@@ -1379,6 +1518,163 @@ var Store = (function () {
     });
   };
 
+  /* ---------- WhatsApp via the QPSIT panel ---------- */
+
+  // Indian numbers arrive in every shape an OCR can produce. Normalise to 91XXXXXXXXXX.
+  function waPhone(raw) {
+    var d = String(raw || '').replace(/\D/g, '');
+    if (!d || d.length > 15) return '';                 // >15 means OCR ran two numbers together
+    if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);   // STD prefix
+    if (d.length === 10) d = '91' + d;
+    if (d.indexOf('91') === 0 && d.length === 12) {
+      // Indian mobiles start 6-9; a landline can't receive WhatsApp, so don't pretend it can
+      return /^[6-9]/.test(d.slice(2)) ? d : '';
+    }
+    return (d.length >= 11 && d.length <= 15) ? d : '';  // other country codes, left as-is
+  }
+
+  function fillTokens(tpl, lead, s) {
+    var phone = waPhone(lead.mobile);
+    var name = (lead.name || '').trim();
+    var map = {
+      phone: phone,
+      phone_plus: phone ? '+' + phone : '',
+      name: name,
+      first_name: name.split(/\s+/)[0] || name,
+      company: lead.company || '',
+      template: s.waTemplate || '',
+      event: lead.event || s.event || '',
+      staff: lead.capturedBy || s.staff || '',
+      interest: lead.interest || '',
+      api_key: s.waKey || ''
+    };
+    return String(tpl || '').replace(/\{\{\s*(\w+)\s*\}\}/g, function (m, k) {
+      var v = map[k] === undefined ? '' : String(map[k]);
+      return v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+    });
+  }
+
+  function waHeaders(s) {
+    var h = { 'Content-Type': 'application/json' };
+    if (!s.waKey) return h;
+    if (s.waAuth === 'bearer') h['Authorization'] = 'Bearer ' + s.waKey;
+    else if (s.waAuth === 'x-api-key') h['x-api-key'] = s.waKey;
+    else if (s.waAuth === 'apikey') h['apikey'] = s.waKey;
+    else if (s.waAuth === 'authorization-raw') h['Authorization'] = s.waKey;
+    return h;
+  }
+
+  // Resolves {ok, detail}. Never throws — the caller decides whether to queue a retry.
+  function waSend(lead) {
+    var s = Store.settings();
+    if (!s.waUrl) return Promise.resolve({ ok: false, detail: 'No endpoint configured' });
+    if (!waPhone(lead.mobile)) return Promise.resolve({ ok: false, detail: 'No usable mobile number' });
+
+    var body = fillTokens(s.waBody || DEFAULT_BODY, lead, s);
+    try { JSON.parse(body); }
+    catch (e) { return Promise.resolve({ ok: false, detail: 'Request body is not valid JSON' }); }
+
+    return fetch(s.waUrl, { method: 'POST', headers: waHeaders(s), body: body })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          if (r.ok) return { ok: true, detail: t.slice(0, 300) || ('HTTP ' + r.status) };
+          return { ok: false, detail: 'HTTP ' + r.status + ' — ' + t.slice(0, 300) };
+        });
+      })
+      .catch(function (err) {
+        // Blocked by CORS, or genuinely offline — we cannot tell the two apart from here.
+        return { ok: false, detail: 'Could not reach the panel (network or CORS): ' + (err.message || err) };
+      });
+  }
+
+  function markWa(id, status, detail) {
+    var list = Store.leads();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) {
+      list[i].waStatus = status;
+      list[i].waDetail = (detail || '').slice(0, 200);
+      if (status === 'sent') list[i].waSentAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      break;
+    }
+    Store.saveLeads(list);
+  }
+
+  function sendFor(lead, quiet) {
+    if (!lead.consent) { markWa(lead.id, 'no-consent', 'Consent not given'); return Promise.resolve(false); }
+    markWa(lead.id, 'sending', '');
+    return waSend(lead).then(function (r) {
+      markWa(lead.id, r.ok ? 'sent' : 'queued', r.detail);
+      if (!quiet) toast(r.ok ? 'WhatsApp sent to ' + (lead.name || lead.mobile) : 'Queued — ' + r.detail, !r.ok);
+      renderLeads();
+      return r.ok;
+    });
+  }
+
+  // Retry anything still queued — on demand, and automatically when the phone reconnects.
+  var flushing = false;
+  function flushQueue(quiet) {
+    if (flushing) return Promise.resolve(0);
+    var pend = Store.leads().filter(function (l) { return l.waStatus === 'queued' && l.consent; });
+    if (!pend.length) { if (!quiet) toast('Nothing waiting to send'); return Promise.resolve(0); }
+    flushing = true;
+    var sent = 0, i = 0;
+    function step() {
+      if (i >= pend.length) return Promise.resolve();
+      var l = pend[i++];
+      return waSend(l).then(function (r) {
+        markWa(l.id, r.ok ? 'sent' : 'queued', r.detail);
+        if (r.ok) sent++;
+        return new Promise(function (res) { setTimeout(res, 400); }).then(step);   // be gentle on the API
+      });
+    }
+    return step().then(function () {
+      flushing = false;
+      renderLeads(); updateCounts();
+      if (!quiet || sent) toast(sent + ' of ' + pend.length + ' sent');
+      return sent;
+    });
+  }
+  window.addEventListener('online', function () { setTimeout(function () { flushQueue(true); }, 2500); });
+
+  $('#btnWaFlush').onclick = function () {
+    var s = Store.settings();
+    if (!s.waUrl) { toast('Set up the WhatsApp panel in Settings first', true); show('settings'); return; }
+    var b = this; b.disabled = true; b.textContent = 'Sending…';
+    flushQueue(false).then(function () { b.disabled = false; b.innerHTML = '&#128172; Send pending WhatsApp'; });
+  };
+
+  $('#btnWaSave').onclick = function () {
+    var s = Store.settings();
+    s.waUrl = $('#waUrl').value.trim();
+    s.waKey = $('#waKey').value.trim();
+    s.waAuth = $('#waAuth').value;
+    s.waTemplate = $('#waTemplate').value.trim();
+    s.waBody = $('#waBody').value;
+    s.waAuto = $('#waAuto').checked;
+    try { JSON.parse(fillTokens(s.waBody, { name: 'Test User', mobile: '9198000000000' }, s)); }
+    catch (e) { return toast('Request body is not valid JSON', true); }
+    Store.saveSettings(s);
+    toast('WhatsApp settings saved');
+  };
+
+  $('#btnWaTest').onclick = function () {
+    var s = Store.settings();
+    s.waUrl = $('#waUrl').value.trim(); s.waKey = $('#waKey').value.trim();
+    s.waAuth = $('#waAuth').value; s.waTemplate = $('#waTemplate').value.trim();
+    s.waBody = $('#waBody').value;
+    Store.saveSettings(s);
+    var no = $('#waTestNo').value.trim();
+    if (!s.waUrl) return toast('Add the endpoint first', true);
+    if (!waPhone(no)) return toast('Enter a valid test number', true);
+    $('#waResult').textContent = 'Sending…';
+    var fake = { id: 'test', name: s.staff || 'Test User', mobile: no, company: 'Test', event: s.event, capturedBy: s.staff, interest: '' };
+    $('#waResult').textContent = 'Request body:\n' + fillTokens(s.waBody || DEFAULT_BODY, fake, s) + '\n\nSending…';
+    waSend(fake).then(function (r) {
+      $('#waResult').textContent = 'Request body:\n' + fillTokens(s.waBody || DEFAULT_BODY, fake, s) +
+        '\n\n' + (r.ok ? '✓ Accepted' : '✗ Failed') + '\n' + r.detail;
+      toast(r.ok ? 'Test accepted by the panel' : 'Test failed — see details', !r.ok);
+    });
+  };
+
   /* ---------- sync ---------- */
   $('#btnSync').onclick = function () {
     var s = Store.settings();
@@ -1386,8 +1682,10 @@ var Store = (function () {
     var list = Store.leads(), pending = list.filter(function (l) { return !l.synced; });
     if (!pending.length) return toast('Everything is already synced');
 
-    var payload = pending.map(function (l) {
-      var o = {}; COLS.forEach(function (c) { o[c[0]] = l[c[0]] || ''; }); return o;
+    var payload = pending.map(function (raw) {
+      var l = forExport(raw), o = {};
+      COLS.forEach(function (c) { o[c[0]] = l[c[0]] || ''; });
+      return o;
     });
     var btn = this;
     btn.disabled = true; btn.textContent = 'Syncing ' + pending.length + '…';
